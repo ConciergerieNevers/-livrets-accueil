@@ -8250,6 +8250,10 @@ function factuPacks(c){
    personnes ne permet pas de deviner — un couple et deux amis donnent le même chiffre. */
 function factuLits(c){ return Math.max(1, parseInt(c.lits_max)||1); }
 /* Barème ménage au séjour : n1 = 1 nuit, n2 = 2 nuits, n3 = 3 nuits et plus. */
+function factuMenageActif(c){
+  const m=c.menage||{};
+  return c.mode==='menage'||!!(m.n1||m.n2||m.n3);
+}
 function factuMenageTarif(c,n){
   const m=c.menage||{};
   const v=n<=1?m.n1:(n===2?m.n2:m.n3);
@@ -8617,7 +8621,8 @@ function factuDetailHtml(g){
   });
   /* Ligne ménage, à part et dans sa couleur : la somme des ménages du mois et qui les fait.
      En mode standard elle est purement informative (non facturée au propriétaire). */
-  const sejsMen=g.lignes.filter(l=>!l.ov.exclue&&!l.annulee&&!l.enCours);
+  const sejsMen=factuMenageActif(g.cfg)?g.lignes.filter(l=>!l.ov.exclue&&!l.annulee&&!l.enCours):null;
+  if(sejsMen){
   let menTot=0,menSans=0;
   sejsMen.forEach(l=>{const t=factuMenageTarif(g.cfg,parseInt(nuits(l.r))||1);if(t===null)menSans++;else menTot+=t;
     const sup=parseFloat(l.ov.menage_sup);if(isFinite(sup)&&sup>0)menTot+=sup;});
@@ -8625,6 +8630,7 @@ function factuDetailHtml(g){
   h+=`<div class="fa-men">🧽 <b>Ménages du mois</b> — ${sejsMen.length} séjour${sejsMen.length>1?'s':''} · barème ${mb2.n1||'?'} / ${mb2.n2||'?'} / ${mb2.n3||'?'} € · total <b>${eur(menTot)}</b>${menSans?` · ${menSans} séjour${menSans>1?'s':''} sans barème`:''}${g.cfg.menage_prestataire?` · fait par <b>${fesc(g.cfg.menage_prestataire)}</b>`:''}
     <span style="font-size:11px;opacity:.8">${menage?'(facturé au propriétaire)':'(à part — pas dans la facture du propriétaire)'}</span>
     <button class="fa-mini" style="margin-left:auto" onclick="event.stopPropagation();factuMenagePdf('${g.cfg.livret_id}')" title="Récap des ménages du mois : à envoyer au client ou au prestataire ménage">📄 PDF ménages</button></div>`;
+  }
   h+=`</div>`;
   return h;
 }
@@ -9044,6 +9050,7 @@ function factuPrestaHtml(){
   const par={};
   Object.keys(grp).forEach(k=>{
     const g=grp[k];
+    if(!factuMenageActif(g.cfg))return;
     g.lignes.filter(l=>!l.ov.exclue&&!l.annulee&&!l.enCours).forEach(l=>{
       const presta=(l.ov.menage_qui||g.cfg.menage_prestataire||'Non attribué');
       const n=parseInt(nuits(l.r))||1, t=factuMenageTarif(g.cfg,n);
