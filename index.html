@@ -8238,9 +8238,10 @@ function factuMoisDecale(m,d){
 /* Prix HT d'un forfait, reconstitué depuis les coûts unitaires du linge */
 function factuPacks(c){
   const g=k=>parseFloat((c.linge||{})[k])||0;
-  /* peignoir : 0 partout sauf logements qui en fournissent (La Chapelle, 3,08 € HT/pers) */
+  /* peignoir : poste séparé (La Chapelle 3,08 € HT), nombre réglable par séjour */
   return {lit:g('drap_plat')+g('housse')+(c.taies_par_lit||4)*g('taie'),
-          kit:g('drap_bain')+g('serviette')+g('carre')+g('peignoir'),
+          kit:g('drap_bain')+g('serviette')+g('carre'),
+          pei:g('peignoir'),
           tap:g('tapis')*(c.tapis_par_kit||1),
           cui:(c.torchons_par_kit||2)*g('torchon')};
 }
@@ -8279,9 +8280,12 @@ function factuCalc(r,c,ov){
            :(r.total_price!==null&&r.total_price!==undefined?parseFloat(r.total_price):null);
   if(prix!==null&&!isFinite(prix))prix=null;
   const P=factuPacks(c);
-  const blanch=chg*(pers*P.kit+lits*P.lit+tap*P.tap+cui*P.cui)*(parseFloat(c.marge_blanch)||1)*1.2;
+  const peignoirs=P.pei>0?Math.max(0,nn(ov.nb_peignoirs,annEnc?0:pers)):0;
+  const blanch=chg*(pers*P.kit+lits*P.lit+peignoirs*P.pei+tap*P.tap+cui*P.cui)*(parseFloat(c.marge_blanch)||1)*1.2;
   const com=prix===null?null:prix*(parseFloat(c.commission)||0);
   return {pers,lits,litsAuto:auto,tap,cui,chg,prix,blanch,com,men:0,estMenage:false,
+          peignoirs,pPeignoir:P.pei,
+          peignoirsCorrige:ov.nb_peignoirs!==null&&ov.nb_peignoirs!==undefined,
           total:(com||0)+blanch,
           sansPrix:prix===null&&(parseFloat(c.commission)||0)>0,
           corrige:ov.nb_lits!==null&&ov.nb_lits!==undefined};
@@ -8663,6 +8667,7 @@ function factuEditHtml(l,menage,cfg){
     ${bl('Lits consommés','nb_lits',calc.lits,0)}
     ${bl('Personnes','nb_personnes',calc.pers,1)}
     ${bl('Tapis','nb_tapis',calc.tap,0)}
+    ${calc.pPeignoir>0?bl('Peignoirs','nb_peignoirs',calc.peignoirs,0):''}
     ${bl('Changements','nb_changements',calc.chg,0)}
     ${l.nbMois>1
       ?`<span class="bl">Montant global du séjour <input class="fa-in${calc.prixManuel?' man':''}" style="width:86px" type="number" step="0.01"
@@ -8703,11 +8708,11 @@ function factuEditDelta(id,champ,d,min){
   const r=factuResas.find(x=>x.booking_id===id); if(!r)return;
   const c=factuCfg.find(x=>(x.livrets||{}).superhote_rental_id===r.rental_id); if(!c)return;
   const calc=factuCalc(r,c,factuOv[id]||{});
-  const cur={nb_lits:calc.lits,nb_personnes:calc.pers,nb_tapis:calc.tap,nb_changements:calc.chg}[champ];
+  const cur={nb_lits:calc.lits,nb_personnes:calc.pers,nb_tapis:calc.tap,nb_changements:calc.chg,nb_peignoirs:calc.peignoirs}[champ];
   factuUpsert(id,{[champ]:Math.max(min,cur+d)});
 }
 function factuReinit(id){
-  factuUpsert(id,{nb_lits:null,nb_personnes:null,nb_tapis:null,nb_cuisine:null,nb_changements:null,prix_voyageur:null,com_manuel:null,blanch_manuel:null,menage_manuel:null,menage_sup:null,prix_mensuels:{}});
+  factuUpsert(id,{nb_lits:null,nb_personnes:null,nb_tapis:null,nb_cuisine:null,nb_changements:null,nb_peignoirs:null,prix_voyageur:null,com_manuel:null,blanch_manuel:null,menage_manuel:null,menage_sup:null,prix_mensuels:{}});
 }
 /* Annulé mais encaissé : montant > 0 → la ligne redevient facturable (commission dessus). */
 function factuAnnuleEncaisse(id,v){
@@ -8727,7 +8732,7 @@ async function factuUpsert(id,champs){
   const ov=factuOv[id]||{booking_id:id};
   Object.assign(ov,champs); factuOv[id]=ov;
   const corps={booking_id:id};
-  ['nb_lits','nb_personnes','nb_tapis','nb_cuisine','nb_changements','prix_voyageur','exclue','note','annule_encaisse','com_manuel','blanch_manuel','menage_manuel','menage_qui','prix_mensuels','menage_sup']
+  ['nb_lits','nb_personnes','nb_tapis','nb_cuisine','nb_changements','nb_peignoirs','prix_voyageur','exclue','note','annule_encaisse','com_manuel','blanch_manuel','menage_manuel','menage_qui','prix_mensuels','menage_sup']
     .forEach(k=>{if(ov[k]!==undefined)corps[k]=ov[k];});
   try{
     await axios.post(`${API}/factu_ligne?on_conflict=booking_id`,corps,
@@ -8848,6 +8853,7 @@ async function factuPennylane(corps){
 /* ---------- Facture PDF ---------- */
 function factuFactureHtml(g){
   const menage=g.cfg.mode==='menage';
+  const avecPei=factuPacks(g.cfg).pei>0;
   const lignes=g.lignes.filter(l=>!l.ov.exclue&&(!l.annulee||l.annEnc));
   const d=new Date();
   let rows='';
@@ -8857,6 +8863,7 @@ function factuFactureHtml(g){
       <td class="c">${l.r.checkout?new Date(l.r.checkout+'T12:00:00').toLocaleDateString('fr-FR'):'—'}</td>
       <td class="c">${nuits(l.r)}</td><td class="c">${l.calc.pers}</td>
       <td class="c">${menage?'—':l.calc.lits}</td>
+      ${avecPei?`<td class="c">${l.calc.peignoirs||0}</td>`:''}
       <td class="r">${menage?'—':(l.calc.prixMois!==undefined?(l.calc.prixMois===null?'—':eur(l.calc.prixMois)+' /mois'):(l.calc.prix===null?'—':eur(l.calc.prix)))}</td>
       <td class="r">${l.calc.com===null?'—':eur(l.calc.com)}</td>
       <td class="r">${menage?eur(l.calc.men):eur(l.calc.blanch+(l.calc.men||0))}</td>
@@ -8875,13 +8882,14 @@ function factuFactureHtml(g){
       ${menage
         ?`Ménages de fin de séjour facturés au barème : ${(g.cfg.menage||{}).n1||'—'} € (1 nuit) · ${(g.cfg.menage||{}).n2||'—'} € (2 nuits) · ${(g.cfg.menage||{}).n3||'—'} € (3 nuits et +)`
         :`Commission ${Math.round(g.cfg.commission*100)} % du prix tout inclus payé par le voyageur ·
-      blanchisserie refacturée avec un coefficient de ${g.cfg.marge_blanch}`} · ${lignes.length} séjour${lignes.length>1?'s':''}</div>
+      blanchisserie refacturée avec un coefficient de ${g.cfg.marge_blanch}${avecPei?` · peignoir ${eur(factuPacks(g.cfg).pei)} HT l'unité`:''}`} · ${lignes.length} séjour${lignes.length>1?'s':''}</div>
     <table style="width:100%;border-collapse:collapse;font-size:12px">
       <thead><tr style="background:#f4f2ed">
         <th style="text-align:left;padding:7px 8px">Voyageur</th>
         <th style="padding:7px 8px">Entrée</th><th style="padding:7px 8px">Sortie</th>
         <th style="padding:7px 8px">Nuits</th><th style="padding:7px 8px">Pers.</th>
         <th style="padding:7px 8px">Lits</th>
+        ${avecPei?'<th style="padding:7px 8px">Peignoirs</th>':''}
         <th style="text-align:right;padding:7px 8px">Prix voyageur</th>
         <th style="text-align:right;padding:7px 8px">Commission</th>
         <th style="text-align:right;padding:7px 8px">${menage?'Ménage':'Blanchisserie'}</th>
@@ -9168,9 +9176,9 @@ function factuParamHtml(){
     const pers=2, lits=factuLits(c);
     // « tapis » est invariable ; un() ne pluralise qu'un mot simple, pas ces libellés
     const pl=(n,sing,plur)=>n>1?plur:sing;
-    const kitLbl=(parseFloat((c.linge||{}).peignoir)||0)>0?' + peignoir':'';
     const detail=[[lits,pl(lits,'lit complet','lits complets'),P.lit],
-                  [pers,pl(pers,'kit de bain'+kitLbl,'kits de bain'+kitLbl),P.kit],
+                  [pers,pl(pers,'kit de bain','kits de bain'),P.kit],
+                  ...(P.pei>0?[[pers,pl(pers,'peignoir','peignoirs'),P.pei]]:[]),
                   [c.nb_tapis,'tapis de bain',P.tap],
                   [c.nb_cuisine,pl(c.nb_cuisine,'service cuisine','services cuisine'),P.cui]];
     const htTot=detail.reduce((t,d)=>t+d[0]*d[2],0);
