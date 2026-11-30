@@ -8328,10 +8328,23 @@ function factuNbMois(r){
 }
 function factuPart(calc,nbM,ov){
   ov=ov||{};
-  const c=nbM>1
-    ?{...calc,com:calc.com===null?null:calc.com/nbM,blanch:calc.blanch/nbM,
-      men:(calc.men||0)/nbM,total:calc.total/nbM}
-    :{...calc};
+  const pmv=(ov.prix_mensuel===null||ov.prix_mensuel===undefined||ov.prix_mensuel==='')?NaN:parseFloat(ov.prix_mensuel);
+  const pm=isFinite(pmv)&&pmv>0?pmv:null;
+  let c;
+  if(nbM>1){
+    c={...calc,blanch:calc.blanch/nbM,men:(calc.men||0)/nbM};
+    if(pm!==null&&calc.prix>0&&calc.com!==null){
+      /* Paiement au mois saisi : la commission du mois = taux × paiement mensuel. */
+      c.com=calc.com/calc.prix*pm;
+      c.prixMois=pm; c.prixMoisManuel=true;
+    }else{
+      c.com=calc.com===null?null:calc.com/nbM;
+      c.prixMois=calc.prix===null?null:calc.prix/nbM;
+    }
+    c.prixGlobal=calc.prix;
+  }else{
+    c={...calc};
+  }
   /* Corrections à la main : prioritaires sur le calcul SuperHote, affichées en doré italique.
      Sur une longue durée, la valeur saisie vaut pour CHAQUE mois affiché. */
   const mv=v=>{const n=(v===null||v===undefined||v==='')?NaN:parseFloat(v);return isFinite(n)?n:null;};
@@ -8570,7 +8583,9 @@ function factuDetailHtml(g){
         <button onclick="event.stopPropagation();factuLitsDelta(${id},-1)">−</button><b${calc.corrige?' class="cor"':''}>${calc.lits}</b><button onclick="event.stopPropagation();factuLitsDelta(${id},1)">+</button>`}</span>
       <span style="width:86px;text-align:right">${mort||menage?'—':(calc.sansPrix&&!an
         ?`<input class="fa-px" type="number" step="0.01" placeholder="à saisir" onclick="event.stopPropagation()" onchange="factuPrix(${id},this.value)">`
-        :(calc.prix===null?'—':(calc.prixManuel?`<b class="man" title="prix corrigé à la main">${eur(calc.prix)}</b>`:eur(calc.prix))))}</span>
+        :(calc.prixMois!==undefined
+          ?(calc.prixMois===null?'—':`<span title="paiement du mois — montant global du séjour : ${calc.prixGlobal===null?'?':eur(calc.prixGlobal)}"${calc.prixMoisManuel?' class="man"':''}>${eur(calc.prixMois)}<i style="font-style:normal;font-size:10px;opacity:.7">/mois</i></span>`)
+          :(calc.prix===null?'—':(calc.prixManuel?`<b class="man" title="prix corrigé à la main">${eur(calc.prix)}</b>`:eur(calc.prix)))))}</span>
       <span style="width:76px;text-align:right">${mort||calc.com===null?'—':(calc.comManuel?`<b class="man" title="commission corrigée à la main">${eur(calc.com)}</b>`:eur(calc.com))}</span>
       <span style="width:76px;text-align:right">${mort?'—':(menage
         ?(calc.menageManquant?'<i class="fa-etq">barème ?</i>':(calc.menManuel?`<b class="man" title="ménage corrigé à la main">${eur(calc.men)}</b>`:eur(calc.men)))
@@ -8617,8 +8632,14 @@ function factuEditHtml(l){
     ${bl('Personnes','nb_personnes',calc.pers,1)}
     ${bl('Tapis','nb_tapis',calc.tap,0)}
     ${bl('Changements','nb_changements',calc.chg,0)}
-    <span class="bl">Prix voyageur <input class="fa-in${calc.prixManuel?' man':''}" style="width:76px" type="number" step="0.01"
-      value="${calc.prix===null?'':calc.prix}" placeholder="€" onchange="factuPrix(${id},this.value)"></span>
+    ${l.nbMois>1
+      ?`<span class="bl">Montant global du séjour <input class="fa-in${calc.prixManuel?' man':''}" style="width:86px" type="number" step="0.01"
+          value="${calc.prix===null?'':calc.prix}" placeholder="€" onchange="factuPrix(${id},this.value)"></span>
+        <span class="bl">Paiement du mois <input class="fa-in${calc.prixMoisManuel?' man':''}" style="width:80px" type="number" step="0.01"
+          value="${calc.prixMoisManuel?calc.prixMois:''}" placeholder="global ÷ ${l.nbMois}" onchange="factuManuel(${id},'prix_mensuel',this.value)"
+          title="Si renseigné, la commission du mois = taux × ce paiement. Vide = montant global ÷ ${l.nbMois} mois."></span>`
+      :`<span class="bl">Prix voyageur <input class="fa-in${calc.prixManuel?' man':''}" style="width:76px" type="number" step="0.01"
+          value="${calc.prix===null?'':calc.prix}" placeholder="€" onchange="factuPrix(${id},this.value)"></span>`}
     <span class="bl">Commission € <input class="fa-in${calc.comManuel?' man':''}" style="width:72px" type="number" step="0.01" min="0"
       value="${calc.comManuel?(+calc.com).toFixed(2):''}" placeholder="auto" onchange="factuManuel(${id},'com_manuel',this.value)"></span>
     <span class="bl">Blanchisserie € <input class="fa-in${calc.blanchManuel?' man':''}" style="width:72px" type="number" step="0.01" min="0"
@@ -8643,7 +8664,7 @@ function factuEditDelta(id,champ,d,min){
   factuUpsert(id,{[champ]:Math.max(min,cur+d)});
 }
 function factuReinit(id){
-  factuUpsert(id,{nb_lits:null,nb_personnes:null,nb_tapis:null,nb_cuisine:null,nb_changements:null,prix_voyageur:null,com_manuel:null,blanch_manuel:null,menage_manuel:null});
+  factuUpsert(id,{nb_lits:null,nb_personnes:null,nb_tapis:null,nb_cuisine:null,nb_changements:null,prix_voyageur:null,prix_mensuel:null,com_manuel:null,blanch_manuel:null,menage_manuel:null});
 }
 /* Annulé mais encaissé : montant > 0 → la ligne redevient facturable (commission dessus). */
 function factuAnnuleEncaisse(id,v){
@@ -8663,7 +8684,7 @@ async function factuUpsert(id,champs){
   const ov=factuOv[id]||{booking_id:id};
   Object.assign(ov,champs); factuOv[id]=ov;
   const corps={booking_id:id};
-  ['nb_lits','nb_personnes','nb_tapis','nb_cuisine','nb_changements','prix_voyageur','exclue','note','annule_encaisse','com_manuel','blanch_manuel','menage_manuel','menage_qui']
+  ['nb_lits','nb_personnes','nb_tapis','nb_cuisine','nb_changements','prix_voyageur','exclue','note','annule_encaisse','com_manuel','blanch_manuel','menage_manuel','menage_qui','prix_mensuel']
     .forEach(k=>{if(ov[k]!==undefined)corps[k]=ov[k];});
   try{
     await axios.post(`${API}/factu_ligne?on_conflict=booking_id`,corps,
@@ -8793,7 +8814,7 @@ function factuFactureHtml(g){
       <td class="c">${l.r.checkout?new Date(l.r.checkout+'T12:00:00').toLocaleDateString('fr-FR'):'—'}</td>
       <td class="c">${nuits(l.r)}</td><td class="c">${l.calc.pers}</td>
       <td class="c">${menage?'—':l.calc.lits}</td>
-      <td class="r">${menage||l.calc.prix===null?'—':eur(l.calc.prix)}</td>
+      <td class="r">${menage?'—':(l.calc.prixMois!==undefined?(l.calc.prixMois===null?'—':eur(l.calc.prixMois)+' /mois'):(l.calc.prix===null?'—':eur(l.calc.prix)))}</td>
       <td class="r">${l.calc.com===null?'—':eur(l.calc.com)}</td>
       <td class="r">${menage?eur(l.calc.men):eur(l.calc.blanch)}</td>
       <td class="r b">${eur(l.calc.total)}</td></tr>`;
@@ -8903,7 +8924,7 @@ function factuRecapHtml(){
         <td class="c">${l.r.checkout?new Date(l.r.checkout+'T12:00:00').toLocaleDateString('fr-FR'):'—'}</td>
         <td class="c">${nuits(l.r)}</td>
         <td class="c">${menage?'—':l.calc.lits}</td>
-        <td class="r">${menage?'—':(l.calc.prix===null?'à saisir':eur(l.calc.prix))}</td>
+        <td class="r">${menage?'—':(l.calc.prixMois!==undefined?(l.calc.prixMois===null?'à saisir':eur(l.calc.prixMois)+' /mois'):(l.calc.prix===null?'à saisir':eur(l.calc.prix)))}</td>
         <td class="r">${l.calc.com===null?'—':eur(l.calc.com)}</td>
         <td class="r">${menage?(l.calc.menageManquant?'barème ?':eur(l.calc.men)):eur(l.calc.blanch)}</td>
         <td class="r b">${eur(l.calc.total)}</td></tr>`;
