@@ -8919,7 +8919,14 @@ async function factuPdfRender(html,nf,orient){
   host.innerHTML=html;
   document.body.appendChild(host);
   await new Promise(r=>setTimeout(r,160));
-  const cv=await html2canvas(host.firstElementChild,{scale:2,backgroundColor:'#ffffff',logging:false});
+  const root=host.firstElementChild;
+  /* Bords bas des lignes (tr) : les coupures de page se font ENTRE les lignes,
+     jamais au milieu d'une. */
+  const rr=root.getBoundingClientRect();
+  const bords=[...root.querySelectorAll('tr')].map(el=>el.getBoundingClientRect().bottom-rr.top);
+  const cv=await html2canvas(root,{scale:2,backgroundColor:'#ffffff',logging:false});
+  const k=cv.width/root.offsetWidth;
+  const stops=bords.map(b=>Math.round(b*k)).sort((a,b)=>a-b);
   document.body.removeChild(host);
   const {jsPDF}=window.jspdf;
   const pays=orient==='landscape';
@@ -8928,12 +8935,17 @@ async function factuPdfRender(html,nf,orient){
   const pagePx=Math.floor(cv.width*ph/pw);
   let y=0, first=true;
   while(y<cv.height){
-    const h=Math.min(pagePx,cv.height-y);
+    let fin=Math.min(y+pagePx,cv.height);
+    if(fin<cv.height){
+      const cand=stops.filter(x=>x>y+pagePx*0.5&&x<=fin);
+      if(cand.length)fin=cand[cand.length-1]+2;
+    }
+    const h=fin-y;
     const pc=document.createElement('canvas');pc.width=cv.width;pc.height=h;
     pc.getContext('2d').drawImage(cv,0,y,cv.width,h,0,0,cv.width,h);
     if(!first)pdf.addPage();
     pdf.addImage(pc.toDataURL('image/jpeg',0.93),'JPEG',0,0,pw,h*pw/cv.width,undefined,'FAST');
-    first=false;y+=pagePx;
+    first=false;y=fin;
   }
   if(navigator.share&&/iPhone|iPad|Android/i.test(navigator.userAgent)){
     const b=pdf.output('blob');
