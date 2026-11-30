@@ -704,6 +704,7 @@ body{top:0!important}
   border:1px solid rgba(58,168,160,.4);border-radius:10px;padding:9px 13px;margin:8px 0 2px;
   font-size:12.5px;color:#7fd2cb}
 .fa-men b{color:#9fe8e1}
+.fa-dl .man,.fa-edit .man{color:#ffd57e!important;font-style:italic}
 .fa-edit{background:rgba(224,169,58,.06);border:1px solid var(--border-gold);border-radius:11px;
   padding:12px 14px;margin:4px 0 10px;display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
 .fa-edit .bl{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted)}
@@ -8325,10 +8326,22 @@ function factuNbMois(r){
   b.setDate(b.getDate()-1); // la dernière nuit, pas le jour du départ
   return Math.max(1,(b.getFullYear()*12+b.getMonth())-(a.getFullYear()*12+a.getMonth())+1);
 }
-function factuPart(calc,nbM){
-  if(nbM<=1)return calc;
-  return {...calc,com:calc.com===null?null:calc.com/nbM,blanch:calc.blanch/nbM,
-          men:(calc.men||0)/nbM,total:calc.total/nbM};
+function factuPart(calc,nbM,ov){
+  ov=ov||{};
+  const c=nbM>1
+    ?{...calc,com:calc.com===null?null:calc.com/nbM,blanch:calc.blanch/nbM,
+      men:(calc.men||0)/nbM,total:calc.total/nbM}
+    :{...calc};
+  /* Corrections à la main : prioritaires sur le calcul SuperHote, affichées en doré italique.
+     Sur une longue durée, la valeur saisie vaut pour CHAQUE mois affiché. */
+  const mv=v=>{const n=(v===null||v===undefined||v==='')?NaN:parseFloat(v);return isFinite(n)?n:null;};
+  const cm=mv(ov.com_manuel), bm=mv(ov.blanch_manuel), mm=mv(ov.menage_manuel);
+  if(cm!==null){c.com=cm;c.comManuel=true;c.sansPrix=false;}
+  if(bm!==null){c.blanch=bm;c.blanchManuel=true;}
+  if(mm!==null){c.men=mm;c.menManuel=true;c.menageManquant=false;}
+  c.prixManuel=ov.prix_voyageur!==null&&ov.prix_voyageur!==undefined&&ov.prix_voyageur!=='';
+  c.total=(c.com||0)+c.blanch+(c.men||0);
+  return c;
 }
 
 /* Statuts SuperHote : 1 = CONFIRMED, 0 = CANCELED, 5 = CANCELED_BY_TRAVELER,
@@ -8353,7 +8366,7 @@ function factuGroupes(){
     const annulee=factuAnnulee(r), inconnu=factuStatutInconnu(r);
     const annEnc=annulee&&!!ov.annule_encaisse;
     const nbMois=(!annulee||annEnc)&&factuEstLongue(r)?factuNbMois(r):1;
-    const calc=factuPart(factuCalc(r,c,ov),nbMois);
+    const calc=factuPart(factuCalc(r,c,ov),nbMois,ov);
     g.lignes.push({r,ov,calc,annulee,annEnc,inconnu,nbMois,enCours:false});
     if(annulee&&!annEnc){g.annulees++;return;}
     if(ov.exclue)return;
@@ -8370,7 +8383,7 @@ function factuGroupes(){
                                                 com:0,blanch:0,men:0,total:0,sansPrix:0,menManquant:0,
                                                 annulees:0,inconnus:0});
     const nbMois=factuNbMois(r);
-    const calc=factuPart(factuCalc(r,c,ov),nbMois);
+    const calc=factuPart(factuCalc(r,c,ov),nbMois,ov);
     g.lignes.push({r,ov,calc,annulee:false,annEnc:false,inconnu:factuStatutInconnu(r),nbMois,enCours:true});
     if(ov.exclue)return;
     g.com+=calc.com||0; g.blanch+=calc.blanch; g.men+=calc.men||0; g.total+=calc.total;
@@ -8443,7 +8456,7 @@ function factuMoisHtml(){
     <button class="adm-logout" onclick="factuAllerMois(1)">→</button>
     <span class="fa-lab">${factuMoisLabel(factuMois)}</span>
     <button class="adm-logout" style="margin-left:auto" onclick="factuRecapPdf()" title="Toutes les réservations du mois, ligne par ligne, avec leur n° SuperHote">🖨 Récap PDF</button>
-    <span class="fa-lab">séjours <b style="color:var(--gold3)">commençant</b> dans le mois · longues durées réparties</span>
+    <span class="fa-lab">séjours <b style="color:var(--gold3)">commençant</b> dans le mois · longues durées réparties · <span title="version du module">v30.11</span></span>
   </div>`;
   if(!cles.length)
     return h+`<div class="lst"><div class="lgn"><div class="pr"><div class="t1">Aucun séjour facturable sur ce mois</div>
@@ -8557,12 +8570,12 @@ function factuDetailHtml(g){
         <button onclick="event.stopPropagation();factuLitsDelta(${id},-1)">−</button><b${calc.corrige?' class="cor"':''}>${calc.lits}</b><button onclick="event.stopPropagation();factuLitsDelta(${id},1)">+</button>`}</span>
       <span style="width:86px;text-align:right">${mort||menage?'—':(calc.sansPrix&&!an
         ?`<input class="fa-px" type="number" step="0.01" placeholder="à saisir" onclick="event.stopPropagation()" onchange="factuPrix(${id},this.value)">`
-        :(calc.prix===null?'—':eur(calc.prix)))}</span>
-      <span style="width:76px;text-align:right">${mort||calc.com===null?'—':eur(calc.com)}</span>
+        :(calc.prix===null?'—':(calc.prixManuel?`<b class="man" title="prix corrigé à la main">${eur(calc.prix)}</b>`:eur(calc.prix))))}</span>
+      <span style="width:76px;text-align:right">${mort||calc.com===null?'—':(calc.comManuel?`<b class="man" title="commission corrigée à la main">${eur(calc.com)}</b>`:eur(calc.com))}</span>
       <span style="width:76px;text-align:right">${mort?'—':(menage
-        ?(calc.menageManquant?'<i class="fa-etq">barème ?</i>':eur(calc.men))
-        :eur(calc.blanch))}</span>
-      <span style="width:82px;text-align:right;font-weight:600;color:var(--gold2)">${mort?'—':eur(calc.total)}</span>
+        ?(calc.menageManquant?'<i class="fa-etq">barème ?</i>':(calc.menManuel?`<b class="man" title="ménage corrigé à la main">${eur(calc.men)}</b>`:eur(calc.men)))
+        :(calc.blanchManuel?`<b class="man" title="blanchisserie corrigée à la main">${eur(calc.blanch)}</b>`:eur(calc.blanch)))}</span>
+      <span style="width:82px;text-align:right;font-weight:600;color:var(--gold2)">${mort?'—':(calc.comManuel||calc.blanchManuel||calc.menManuel?`<b class="man" title="contient des montants corrigés à la main">${eur(calc.total)}</b>`:eur(calc.total))}</span>
       <span style="width:56px;text-align:right;display:inline-flex;gap:4px;justify-content:flex-end"><a class="fa-mini" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center" href="${shResaUrl(id)}" target="_blank" rel="noopener" title="Ouvrir la réservation dans SuperHote" onclick="event.stopPropagation()">↗</a>${mort?'':`<button class="fa-mini" title="${ex?'Remettre dans la facture':'Retirer de la facture'}" onclick="event.stopPropagation();factuExclure(${id},${ex?'false':'true'})">${ex?'↩':'✕'}</button>`}</span>
     </div>`;
     if(factuEdit===id&&!menage)h+=factuEditHtml(l);
@@ -8604,11 +8617,20 @@ function factuEditHtml(l){
     ${bl('Personnes','nb_personnes',calc.pers,1)}
     ${bl('Tapis','nb_tapis',calc.tap,0)}
     ${bl('Changements','nb_changements',calc.chg,0)}
-    <span class="bl">Prix voyageur <input class="fa-in" style="width:76px" type="number" step="0.01"
+    <span class="bl">Prix voyageur <input class="fa-in${calc.prixManuel?' man':''}" style="width:76px" type="number" step="0.01"
       value="${calc.prix===null?'':calc.prix}" placeholder="€" onchange="factuPrix(${id},this.value)"></span>
-    <button class="fa-mini" onclick="factuReinit(${id})" title="Revenir aux valeurs par défaut du logement">↩ Défauts</button>
-    <span class="som">blanchisserie <b>${eur(calc.blanch)}</b> · total séjour <b>${eur(calc.total)}</b></span>
+    <span class="bl">Commission € <input class="fa-in${calc.comManuel?' man':''}" style="width:72px" type="number" step="0.01" min="0"
+      value="${calc.comManuel?(+calc.com).toFixed(2):''}" placeholder="auto" onchange="factuManuel(${id},'com_manuel',this.value)"></span>
+    <span class="bl">Blanchisserie € <input class="fa-in${calc.blanchManuel?' man':''}" style="width:72px" type="number" step="0.01" min="0"
+      value="${calc.blanchManuel?(+calc.blanch).toFixed(2):''}" placeholder="auto" onchange="factuManuel(${id},'blanch_manuel',this.value)"></span>
+    <button class="fa-mini" onclick="factuReinit(${id})" title="Tout remettre en calcul automatique SuperHote">↩ Auto</button>
+    <span class="som">blanchisserie <b>${eur(calc.blanch)}</b> · total <b>${eur(calc.total)}</b> <span style="font-size:10.5px;opacity:.75">· vide = calcul auto · doré italique = corrigé à la main</span></span>
   </div>`;
+}
+/* Montant corrigé à la main (vide = retour au calcul automatique). */
+function factuManuel(id,champ,v){
+  const n=parseFloat(String(v).replace(',','.'));
+  factuUpsert(id,{[champ]:(String(v).trim()!==''&&isFinite(n)&&n>=0)?n:null});
 }
 function factuEditer(id){factuEdit=factuEdit===id?null:id;renderFactu();}
 function factuEditDelta(id,champ,d,min){
@@ -8619,7 +8641,7 @@ function factuEditDelta(id,champ,d,min){
   factuUpsert(id,{[champ]:Math.max(min,cur+d)});
 }
 function factuReinit(id){
-  factuUpsert(id,{nb_lits:null,nb_personnes:null,nb_tapis:null,nb_cuisine:null,nb_changements:null,prix_voyageur:null});
+  factuUpsert(id,{nb_lits:null,nb_personnes:null,nb_tapis:null,nb_cuisine:null,nb_changements:null,prix_voyageur:null,com_manuel:null,blanch_manuel:null,menage_manuel:null});
 }
 /* Annulé mais encaissé : montant > 0 → la ligne redevient facturable (commission dessus). */
 function factuAnnuleEncaisse(id,v){
@@ -8639,7 +8661,7 @@ async function factuUpsert(id,champs){
   const ov=factuOv[id]||{booking_id:id};
   Object.assign(ov,champs); factuOv[id]=ov;
   const corps={booking_id:id};
-  ['nb_lits','nb_personnes','nb_tapis','nb_cuisine','nb_changements','prix_voyageur','exclue','note','annule_encaisse']
+  ['nb_lits','nb_personnes','nb_tapis','nb_cuisine','nb_changements','prix_voyageur','exclue','note','annule_encaisse','com_manuel','blanch_manuel','menage_manuel']
     .forEach(k=>{if(ov[k]!==undefined)corps[k]=ov[k];});
   try{
     await axios.post(`${API}/factu_ligne?on_conflict=booking_id`,corps,
@@ -9190,7 +9212,8 @@ async function factuBilan(){
     if(factuAnnulee(r)){annulees++;return;}
     const k=cf.livret_id;
     const nbM=factuEstLongue(r)?factuNbMois(r):1;
-    const calc=factuPart(factuCalc(r,cf,factuOv[r.booking_id]||{}),nbM);
+    const ovb=factuOv[r.booking_id]||{};
+    const calc=factuPart(factuCalc(r,cf,ovb),nbM,ovb);
     /* Mois concernés : l'arrivée pour un séjour normal, chaque mois couvert pour une longue. */
     const moisListe=[];
     if(nbM===1){
