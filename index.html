@@ -8790,6 +8790,7 @@ function factuFactureHtml(g){
       <td class="c">${l.r.checkin?new Date(l.r.checkin+'T12:00:00').toLocaleDateString('fr-FR'):'—'}</td>
       <td class="c">${l.r.checkout?new Date(l.r.checkout+'T12:00:00').toLocaleDateString('fr-FR'):'—'}</td>
       <td class="c">${nuits(l.r)}</td><td class="c">${l.calc.pers}</td>
+      <td class="c">${menage?'—':l.calc.lits}</td>
       <td class="r">${menage||l.calc.prix===null?'—':eur(l.calc.prix)}</td>
       <td class="r">${l.calc.com===null?'—':eur(l.calc.com)}</td>
       <td class="r">${menage?eur(l.calc.men):eur(l.calc.blanch)}</td>
@@ -8814,6 +8815,7 @@ function factuFactureHtml(g){
         <th style="text-align:left;padding:7px 8px">Voyageur</th>
         <th style="padding:7px 8px">Entrée</th><th style="padding:7px 8px">Sortie</th>
         <th style="padding:7px 8px">Nuits</th><th style="padding:7px 8px">Pers.</th>
+        <th style="padding:7px 8px">Lits</th>
         <th style="text-align:right;padding:7px 8px">Prix voyageur</th>
         <th style="text-align:right;padding:7px 8px">Commission</th>
         <th style="text-align:right;padding:7px 8px">${menage?'Ménage':'Blanchisserie'}</th>
@@ -8890,7 +8892,7 @@ function factuRecapHtml(){
     const regle=menage
       ?`ménage au séjour (${mb.n1||'?'} / ${mb.n2||'?'} / ${mb.n3||'?'} € selon 1, 2 ou 3 nuits et +)`
       :`${Math.round(g.cfg.commission*100)} % · blanchisserie ×${g.cfg.marge_blanch}`;
-    corps+=`<tr class="grp"><td colspan="6">${fesc(g.nom)} — ${regle} — ${g.cfg.entite==='jimadenton'?'JIMADENTON':'MATHEMIA'}${g.cfg.groupe?` — groupe ${fesc(g.cfg.groupe)}`:''}</td>
+    corps+=`<tr class="grp"><td colspan="7">${fesc(g.nom)} — ${regle} — ${g.cfg.entite==='jimadenton'?'JIMADENTON':'MATHEMIA'}${g.cfg.groupe?` — groupe ${fesc(g.cfg.groupe)}`:''}</td>
       <td class="r">${eur(g.com)}</td><td class="r">${eur(g.blanch+g.men)}</td><td class="r b">${eur(g.total)}</td></tr>`;
     lignes.forEach(l=>{
       corps+=`<tr><td class="num">${l.r.booking_id}</td>
@@ -8898,6 +8900,7 @@ function factuRecapHtml(){
         <td class="c">${l.r.checkin?new Date(l.r.checkin+'T12:00:00').toLocaleDateString('fr-FR'):'—'}</td>
         <td class="c">${l.r.checkout?new Date(l.r.checkout+'T12:00:00').toLocaleDateString('fr-FR'):'—'}</td>
         <td class="c">${nuits(l.r)}</td>
+        <td class="c">${menage?'—':l.calc.lits}</td>
         <td class="r">${menage?'—':(l.calc.prix===null?'à saisir':eur(l.calc.prix))}</td>
         <td class="r">${l.calc.com===null?'—':eur(l.calc.com)}</td>
         <td class="r">${menage?(l.calc.menageManquant?'barème ?':eur(l.calc.men)):eur(l.calc.blanch)}</td>
@@ -8917,11 +8920,12 @@ function factuRecapHtml(){
         <th style="text-align:left;padding:6px 7px">Voyageur</th>
         <th style="padding:6px 7px">Entrée</th><th style="padding:6px 7px">Sortie</th>
         <th style="padding:6px 7px">Nuits</th>
+        <th style="padding:6px 7px">Lits</th>
         <th style="text-align:right;padding:6px 7px">Prix voyageur</th>
         <th style="text-align:right;padding:6px 7px">Commission</th>
         <th style="text-align:right;padding:6px 7px">Blanch. / Ménage</th>
         <th style="text-align:right;padding:6px 7px">Total</th></tr></thead>
-      <tbody>${corps||'<tr><td colspan="9" style="padding:14px;text-align:center;color:#888">Aucun séjour facturable sur ce mois.</td></tr>'}</tbody></table>
+      <tbody>${corps||'<tr><td colspan="10" style="padding:14px;text-align:center;color:#888">Aucun séjour facturable sur ce mois.</td></tr>'}</tbody></table>
     <div style="display:flex;justify-content:flex-end;margin-top:20px">
       <table style="font-size:12.5px;border-collapse:collapse;min-width:300px">
         <tr><td style="padding:4px 14px 4px 0;color:#666">Commission</td><td style="text-align:right;padding:4px 0">${eur(tCom)}</td></tr>
