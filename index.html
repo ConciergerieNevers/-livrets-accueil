@@ -1105,6 +1105,12 @@ body{top:0!important}
       <button class="adm-add-s"    id="fat-param" onclick="setFactuTab('param')">⚙️ Paramètres par logement</button>
       <button class="adm-add-s"    id="fat-bilan" onclick="setFactuTab('bilan')">📊 Bilan de l'année</button>
     </div>
+    <datalist id="fa-equipe">
+      <option>Mostapha Benjilali</option><option>Pauline Benjilali</option><option>Laura Mugnier</option>
+      <option>Bayane Habou</option><option>Margaux Durieu</option><option>Andréa Savin</option>
+      <option>Angélina Cadet</option><option>Laëtitia Brenterch</option><option>Lubin Lubin</option>
+      <option>Guillaume Rose</option>
+    </datalist>
     <div id="factu-content"><div class="loading">Chargement…</div></div>
   </div>
 </div>
@@ -8650,7 +8656,7 @@ function factuEditHtml(l){
     <span class="bl">Blanchisserie € <input class="fa-in${calc.blanchManuel?' man':''}" style="width:72px" type="number" step="0.01" min="0"
       value="${calc.blanchManuel?(+calc.blanch).toFixed(2):''}" placeholder="auto" onchange="factuManuel(${id},'blanch_manuel',this.value)"></span>
     <span class="bl">Ménage fait par <input class="fa-in" type="text" style="width:130px"
-      value="${fesc(l.ov.menage_qui||'')}" placeholder="prestataire du logement" onchange="factuUpsert(${id},{menage_qui:this.value.trim()||null})"></span>
+      list="fa-equipe" value="${fesc(l.ov.menage_qui||'')}" placeholder="prestataire du logement" onchange="factuUpsert(${id},{menage_qui:this.value.trim()||null})"></span>
     <button class="fa-mini" onclick="factuReinit(${id})" title="Tout remettre en calcul automatique SuperHote">↩ Auto</button>
     <span class="som">blanchisserie <b>${eur(calc.blanch)}</b> · total <b>${eur(calc.total)}</b> <span style="font-size:10.5px;opacity:.75">· vide = calcul auto · doré italique = corrigé à la main</span></span>
   </div>`;
@@ -9146,7 +9152,7 @@ function factuParamHtml(){
           onchange="factuSetTxt('${id}','groupe',this.value.trim())"><span>groupe de facturation (même nom = une seule facture Pennylane)</span>
       </div>
       <div class="fa-ln">
-        <input class="fa-in" type="text" style="width:160px" value="${fesc(c.menage_prestataire||'')}" placeholder="ex. Équipe de Ménage 1"
+        <input class="fa-in" type="text" style="width:160px" list="fa-equipe" value="${fesc(c.menage_prestataire||'')}" placeholder="nom de la personne"
           onchange="factuSetTxt('${id}','menage_prestataire',this.value.trim())"><span>prestataire ménage (affiché sur le PDF ménages)</span>
       </div>`;
     h+=`</div>`;
