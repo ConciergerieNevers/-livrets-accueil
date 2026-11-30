@@ -8326,7 +8326,7 @@ function factuNbMois(r){
   b.setDate(b.getDate()-1); // la dernière nuit, pas le jour du départ
   return Math.max(1,(b.getFullYear()*12+b.getMonth())-(a.getFullYear()*12+a.getMonth())+1);
 }
-function factuPart(calc,nbM,ov,mois){
+function factuPart(calc,nbM,ov,mois,arrivee){
   ov=ov||{};
   /* Paiement du mois : stocké PAR MOIS (jsonb prix_mensuels) — modifier un mois
      ne touche ni le montant global du séjour ni les autres mois. */
@@ -8334,7 +8334,10 @@ function factuPart(calc,nbM,ov,mois){
   const pm=isFinite(pmv)&&pmv>0?pmv:null;
   let c;
   if(nbM>1){
-    c={...calc,blanch:calc.blanch/nbM,men:(calc.men||0)/nbM};
+    /* Règle de Mathieu (30/11/2026) : la blanchisserie (et le ménage) ne se divisent PAS —
+       prestations uniques, dues en entier au mois du check-in (suppléments à la charge
+       du voyageur). Seule la commission se répartit entre les mois. */
+    c={...calc,blanch:arrivee?calc.blanch:0,men:arrivee?(calc.men||0):0};
     if(pm!==null&&calc.prix>0&&calc.com!==null){
       /* Paiement au mois saisi : la commission du mois = taux × paiement mensuel. */
       c.com=calc.com/calc.prix*pm;
@@ -8381,7 +8384,7 @@ function factuGroupes(){
     const annulee=factuAnnulee(r), inconnu=factuStatutInconnu(r);
     const annEnc=annulee&&!!ov.annule_encaisse;
     const nbMois=(!annulee||annEnc)&&factuEstLongue(r)?factuNbMois(r):1;
-    const calc=factuPart(factuCalc(r,c,ov),nbMois,ov);
+    const calc=factuPart(factuCalc(r,c,ov),nbMois,ov,factuMois,true);
     g.lignes.push({r,ov,calc,annulee,annEnc,inconnu,nbMois,enCours:false});
     if(annulee&&!annEnc){g.annulees++;return;}
     if(ov.exclue)return;
@@ -8398,7 +8401,7 @@ function factuGroupes(){
                                                 com:0,blanch:0,men:0,total:0,sansPrix:0,menManquant:0,
                                                 annulees:0,inconnus:0});
     const nbMois=factuNbMois(r);
-    const calc=factuPart(factuCalc(r,c,ov),nbMois,ov);
+    const calc=factuPart(factuCalc(r,c,ov),nbMois,ov,factuMois,false);
     g.lignes.push({r,ov,calc,annulee:false,annEnc:false,inconnu:factuStatutInconnu(r),nbMois,enCours:true});
     if(ov.exclue)return;
     g.com+=calc.com||0; g.blanch+=calc.blanch; g.men+=calc.men||0; g.total+=calc.total;
@@ -9270,7 +9273,7 @@ async function factuBilan(){
     if(!moisListe.length)return;
     const g=par[k]||(par[k]={nom:(cf.livrets||{}).nom||'—',mois:{},total:0,com:0,bl:0,n:0,sans:0});
     moisListe.forEach(m=>{
-      const cm=nbM>1?factuPart(factuCalc(r,cf,ovb),nbM,ovb,m):calc;
+      const cm=nbM>1?factuPart(factuCalc(r,cf,ovb),nbM,ovb,m,m===(r.checkin||'').slice(0,7)):calc;
       g.mois[m]=(g.mois[m]||0)+cm.total;
       mois[m]=(mois[m]||0)+cm.total;
       g.total+=cm.total; g.com+=cm.com||0; g.bl+=cm.blanch;
