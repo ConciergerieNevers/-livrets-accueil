@@ -4561,12 +4561,18 @@ async function achPdf(){
       hh+=`<div style="font-size:14px;font-weight:800;color:#F23A16;margin:13px 0 5px">${esc(gp)}</div>`;
       for(const it of its){
         const lien=it.lien?(/^https?:\/\//i.test(it.lien)?it.lien.replace(/^https?:\/\/(www\.)?/i,'').split('/')[0]:it.lien):'';
-        hh+=`<div style="display:flex;gap:8px;font-size:11.8px;padding:2.5px 0;border-bottom:0.5px solid #eee">
-          <div style="width:15px;color:#2e7d32;font-weight:700">${it.valide?'✔':''}</div>
-          <div style="width:14px">${it.achete?'☑':'☐'}</div>
-          <div style="flex:1;${it.achete?'text-decoration:line-through;color:#999':''}">${esc(it.nom)}${it.photo_url?' 📷':''}${achMode==='magasin'?` <span style="color:#999;font-size:10px">· ${esc(it.piece)}</span>`:''}${(achMode!=='magasin'&&lien)?` <span style="color:#b8860b;font-size:10px">· ${esc(lien)}</span>`:''}</div>
-          <div style="width:40px;text-align:center">×${it.qty||1}</div>
-          <div style="width:58px;text-align:right">${it.prix!=null?((parseFloat(it.prix)||0)*(it.qty||1)).toFixed(0)+' €':''}</div>
+        const ref=achRefOf(it.lien);
+        const noteL=(it.note||'').length>130?(it.note.slice(0,128)+'…'):(it.note||'');
+        hh+=`<div style="display:flex;gap:8px;font-size:11.8px;padding:3px 0;border-bottom:0.5px solid #eee;align-items:center">
+          <div style="width:15px;color:#2e7d32;font-weight:700;flex:none">${it.valide?'✔':''}</div>
+          <div style="width:14px;flex:none">${it.achete?'☑':'☐'}</div>
+          ${it.photo_url?`<img src="${esc(it.photo_url)}" crossorigin="anonymous" style="width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px solid #ddd;flex:none">`:''}
+          <div style="flex:1;${it.achete?'text-decoration:line-through;color:#999':''}">${esc(it.nom)}${achMode==='magasin'?` <span style="color:#999;font-size:10px">· ${esc(it.piece)}</span>`:''}
+            ${noteL?`<div style="font-size:9.5px;color:#777;font-weight:400">${esc(noteL)}</div>`:''}
+            ${(lien||ref)?`<div style="font-size:9.5px;color:#b8860b">${esc(lien)}${ref?` · <b>${ref}</b>`:''}</div>`:''}
+          </div>
+          <div style="width:40px;text-align:center;flex:none">×${it.qty||1}</div>
+          <div style="width:58px;text-align:right;flex:none">${it.prix!=null?((parseFloat(it.prix)||0)*(it.qty||1)).toFixed(0)+' €':''}</div>
         </div>`;
       }
     }
@@ -4574,8 +4580,10 @@ async function achPdf(){
     const host=document.createElement('div');
     host.style.cssText='position:fixed;left:-9999px;top:0;z-index:-1';
     host.innerHTML=hh; document.body.appendChild(host);
+    // Attendre le chargement des photos produit avant la capture
+    await Promise.all([...host.querySelectorAll('img')].map(im=>im.complete?Promise.resolve():new Promise(r=>{im.onload=im.onerror=r;setTimeout(r,4000);})));
     await new Promise(r=>setTimeout(r,120));
-    const cv=await html2canvas(host.firstElementChild,{scale:2,backgroundColor:'#ffffff',logging:false});
+    const cv=await html2canvas(host.firstElementChild,{scale:2,backgroundColor:'#ffffff',logging:false,useCORS:true});
     document.body.removeChild(host);
     const {jsPDF}=window.jspdf;
     const pdf=new jsPDF({unit:'mm',format:'a4',orientation:'portrait'});
@@ -4617,6 +4625,13 @@ function achSetMode(m){
   if(bp&&bm){bp.className=m==='piece'?'adm-add':'adm-logout';bm.className=m==='magasin'?'adm-add':'adm-logout';bp.style.flex=bm.style.flex='1';}
   achRender();
 }
+function achRefOf(l){
+  if(!l||!/^https?:/i.test(l))return'';
+  let m=l.match(/but\.fr\/produits\/(\d+)/i); if(m)return'EAN '+m[1];
+  m=l.match(/conforama\.fr\/.*\/p\/([A-Za-z0-9]+)/i); if(m)return'réf. '+m[1];
+  m=l.match(/maisonsdumonde\.com\/.*?-(M?\d+)\.htm/i); if(m)return'réf. '+m[1];
+  return'';
+}
 function achMagasinDe(it){
   if(!it.lien)return '📦 Sans magasin';
   if(/^https?:\/\//i.test(it.lien))return '🌐 '+it.lien.replace(/^https?:\/\/(www\.)?/i,'').split('/')[0].toLowerCase();
@@ -4644,11 +4659,13 @@ function achRender(){
     h+=`<div style="background:var(--card);border:1px solid var(--border-gold);border-radius:14px;margin-bottom:12px;overflow:hidden">
       <div style="padding:11px 14px;font-weight:700;color:var(--gold2);display:flex;justify-content:space-between;align-items:center"><span>${esc(gp)}</span><span style="font-size:12px;opacity:.75">${(()=>{const st=its.filter(i=>i.prix).reduce((s,i)=>s+(parseFloat(i.prix)||0)*(i.qty||1),0);const pr=its.filter(i=>i.valide).length;return (st?st.toFixed(0)+' € · ':'')+(pr?`<span style="color:#8fbf7f">${pr} ✔</span> · `:'')+done+'/'+its.length;})()}</span></div>`;
     for(const it of its){
+      const refIt=achRefOf(it.lien);
+      const refHtml=refIt?`<span style="font-size:11px;color:#c9a45c;opacity:.8"> · ${refIt}</span>`:'';
       const lienHtml = (achMode!=='magasin'&&it.lien)
         ? (/^https?:\/\//i.test(it.lien)
-            ? `<a href="${esc(it.lien)}" target="_blank" rel="noopener" style="font-size:11.5px;color:#c9a45c;text-decoration:none">🔗 ${esc(it.lien.replace(/^https?:\/\/(www\.)?/i,'').split('/')[0])}</a>`
+            ? `<a href="${esc(it.lien)}" target="_blank" rel="noopener" style="font-size:11.5px;color:#c9a45c;text-decoration:none">🔗 ${esc(it.lien.replace(/^https?:\/\/(www\.)?/i,'').split('/')[0])}</a>${refHtml}`
             : `<span style="font-size:11.5px;color:#c9a45c">📍 ${esc(it.lien)}</span>`)
-        : (achMode==='magasin'&&it.lien&&/^https?:\/\//i.test(it.lien)?`<a href="${esc(it.lien)}" target="_blank" rel="noopener" style="font-size:11.5px;color:#c9a45c;text-decoration:none">🔗 ouvrir la page produit</a>`:'');
+        : (achMode==='magasin'&&it.lien&&/^https?:\/\//i.test(it.lien)?`<a href="${esc(it.lien)}" target="_blank" rel="noopener" style="font-size:11.5px;color:#c9a45c;text-decoration:none">🔗 ouvrir la page produit</a>${refHtml}`:'');
       const pieceTag = achMode==='magasin'?`<span style="font-size:11px;opacity:.6"> · ${esc(it.piece)}</span>`:'';
       h+=`<div style="padding:8px 14px;border-top:1px solid rgba(255,255,255,.05);${it.achete?'opacity:.45':''}${(!it.achete&&it.valide)?'border-left:3px solid #7fb069;background:rgba(127,176,105,.05)':''}">
         <div style="display:flex;align-items:center;gap:9px">
