@@ -4477,6 +4477,16 @@ async function achField(id,field,val){
   await axios.patch(`${API}/achats_items?id=eq.${id}`,{[field]:it[field]},{headers:hd()});
   achRender();
 }
+async function achDupItem(id){
+  const it=achItems.find(i=>i.id===id); if(!it)return;
+  const copie={liste_id:achListeId,piece:it.piece,nom:it.nom,qty:it.qty||1,prix:it.prix,note:it.note,lien:it.lien,photo_url:it.photo_url,ordre:it.ordre||0,achete:false,valide:false};
+  try{
+    const r=await axios.post(`${API}/achats_items`,copie,{headers:{...hd(),'Prefer':'return=representation'}});
+    const idx=achItems.findIndex(i=>i.id===id);
+    achItems.splice(idx+1,0,r.data[0]);
+    achRender(); toast('Ligne dupliquée ✓');
+  }catch(e){toast('⚠️ '+((e.response&&e.response.data&&e.response.data.message)||e.message));}
+}
 async function achDelItem(id){
   achItems=achItems.filter(i=>i.id!==id); achRender();
   await axios.delete(`${API}/achats_items?id=eq.${id}`,{headers:hd()});
@@ -4677,6 +4687,7 @@ function achRender(){
         <button onclick="achEditLien('${it.id}')" title="Lien ou magasin" style="background:none;border:0;cursor:pointer;font-size:14px;flex:none;opacity:${it.lien?1:.45}">🔗</button>
         <input type="number" min="1" value="${it.qty||1}" onchange="achField('${it.id}','qty',this.value)" title="Quantité" style="width:52px;padding:5px;border-radius:8px;border:1px solid var(--border-gold);background:transparent;color:var(--gold3);text-align:center;flex:none">
         <input value="${it.prix!=null?it.prix:''}" onchange="achField('${it.id}','prix',this.value)" placeholder="€" title="Prix unitaire" style="width:62px;padding:5px;border-radius:8px;border:1px solid var(--border-gold);background:transparent;color:var(--gold3);text-align:center;flex:none">
+        <button onclick="achDupItem('${it.id}')" title="Dupliquer la ligne" style="background:none;border:0;color:var(--gold2);cursor:pointer;font-size:14px;flex:none;opacity:.6">⧉</button>
         <button onclick="achDelItem('${it.id}')" style="background:none;border:0;color:#b66;cursor:pointer;font-size:15px;flex:none">✕</button>
         </div>
         <div id="ach-lien-${it.id}" style="display:none;margin:7px 0 2px 28px;gap:7px" class="ach-lien-edit">
