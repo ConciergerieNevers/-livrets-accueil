@@ -987,6 +987,8 @@ body{top:0!important}
       <button id="ach-mode-piece" class="adm-add" style="flex:1" onclick="achSetMode('piece')">🏠 Par pièce</button>
       <button id="ach-mode-mag" class="adm-logout" style="flex:1" onclick="achSetMode('magasin')">🏬 Par magasin</button>
     </div>
+    <div style="font-size:11.5px;opacity:.65;margin:-4px 0 12px;line-height:1.5">Case <b style="color:#8fbf7f">verte</b> = je le prends (validé) · case <b style="color:#c9a45c">or</b> = acheté · 📷 = photo du produit vu en magasin</div>
+    <input type="file" id="ach-photo-file" accept="image/*" style="display:none" onchange="achPhotoUpload(this)">
     <div id="ach-progress" style="display:none;margin-bottom:14px">
       <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px"><span id="ach-prog-txt"></span><span id="ach-prog-tot"></span></div>
       <div style="height:10px;border-radius:999px;background:var(--card);border:1px solid var(--border-gold);overflow:hidden"><div id="ach-prog-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#c9a45c,#e8cd8a);transition:width .3s"></div></div>
@@ -4414,8 +4416,60 @@ async function achAddItem(){
 }
 async function achToggle(id,val){
   const it=achItems.find(i=>i.id===id); if(!it)return; it.achete=val;
+  const patch={achete:val};
+  if(val&&!it.valide){it.valide=true;patch.valide=true;} // acheté ⇒ forcément validé
   achRender();
-  await axios.patch(`${API}/achats_items?id=eq.${id}`,{achete:val},{headers:hd()});
+  await axios.patch(`${API}/achats_items?id=eq.${id}`,patch,{headers:hd()});
+}
+async function achToggleV(id,val){
+  const it=achItems.find(i=>i.id===id); if(!it)return; it.valide=val;
+  achRender();
+  await axios.patch(`${API}/achats_items?id=eq.${id}`,{valide:val},{headers:hd()});
+}
+let achPhotoTarget=null;
+function achPhotoBtn(id){
+  achPhotoTarget=id;
+  const i=document.getElementById('ach-photo-file');
+  if(i){i.value='';i.click();}
+}
+async function achPhotoUpload(input){
+  const file=input.files[0]; if(!file||!achPhotoTarget)return;
+  const id=achPhotoTarget; achPhotoTarget=null;
+  if(!cu){toast('Connecte-toi d’abord');return;}
+  toast('Envoi de la photo…');
+  try{
+    let blob=await compressImage(file,{w:1000,h:1000});
+    if(blob.size>MAX_IMG_SIZE){toast('⚠️ Photo trop lourde même compressée');return;}
+    const mime=(blob.type||'image/webp');
+    const ext=/webp/i.test(mime)?'webp':(/jpeg|jpg/i.test(mime)?'jpg':(/png/i.test(mime)?'png':'webp'));
+    const fname=`${cu.user.id}/achats/${id}-${Date.now()}.${ext}`;
+    await axios.post(`${STORAGE}/object/${BUCKET}/${fname}`,blob,{headers:{...hdf(),'Content-Type':mime,'x-upsert':'true'}});
+    const publicUrl=`${STORAGE}/object/public/${BUCKET}/${fname}`;
+    const it=achItems.find(i=>i.id===id); if(it)it.photo_url=publicUrl;
+    await axios.patch(`${API}/achats_items?id=eq.${id}`,{photo_url:publicUrl},{headers:hd()});
+    achRender(); toast('✓ Photo ajoutée');
+  }catch(e){toast('⚠️ '+((e.response&&e.response.data&&(e.response.data.message||e.response.data.error))||e.message));}
+}
+function achPhotoView(id){
+  const it=achItems.find(i=>i.id===id); if(!it||!it.photo_url)return;
+  const old=document.getElementById('ach-photo-ov'); if(old)old.remove();
+  const ov=document.createElement('div');
+  ov.id='ach-photo-ov';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px';
+  ov.innerHTML=`<img src="${it.photo_url}" style="max-width:92vw;max-height:68vh;border-radius:14px;object-fit:contain">
+    <div style="color:#eee;font-size:14px;text-align:center;max-width:90vw">${(''+(it.nom||'')).replace(/</g,'&lt;')}</div>
+    <div style="display:flex;gap:10px">
+      <button class="adm-add" style="padding:10px 18px" onclick="document.getElementById('ach-photo-ov').remove()">Fermer</button>
+      <button class="adm-logout" style="padding:10px 18px" onclick="event.stopPropagation();achPhotoDel('${id}')">🗑 Supprimer la photo</button>
+    </div>`;
+  ov.onclick=e=>{if(e.target===ov)ov.remove();};
+  document.body.appendChild(ov);
+}
+async function achPhotoDel(id){
+  const ov=document.getElementById('ach-photo-ov'); if(ov)ov.remove();
+  const it=achItems.find(i=>i.id===id); if(!it)return; it.photo_url=null;
+  try{await axios.patch(`${API}/achats_items?id=eq.${id}`,{photo_url:null},{headers:hd()});}catch(_e){}
+  achRender(); toast('Photo retirée');
 }
 async function achField(id,field,val){
   const it=achItems.find(i=>i.id===id); if(!it)return;
@@ -4491,23 +4545,26 @@ async function achPdf(){
     const listeG=achMode==='magasin'
       ? [...new Set(achItems.map(cle))].sort((a,b)=>(a==='📦 Sans magasin')-(b==='📦 Sans magasin')||a.localeCompare(b,'fr'))
       : [...new Set([...ACH_PIECES_ORDRE.filter(pc=>achItems.some(i=>i.piece===pc)),...achItems.map(i=>i.piece)])];
-    const tot=achItems.length, done=achItems.filter(i=>i.achete).length;
+    const tot=achItems.length, done=achItems.filter(i=>i.achete).length, pris=achItems.filter(i=>i.valide).length;
     const est=achItems.filter(i=>i.prix).reduce((s,i)=>s+(parseFloat(i.prix)||0)*(i.qty||1),0);
+    const estVal=achItems.filter(i=>i.valide&&i.prix).reduce((s,i)=>s+(parseFloat(i.prix)||0)*(i.qty||1),0);
     let hh=`<div style="font-family:Helvetica,Arial,sans-serif;width:760px;background:#fff;color:#1C2733;padding:34px 38px">
       <div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:3px solid #F23A16;padding-bottom:10px">
         <div><div style="font-size:23px;font-weight:800;color:#F23A16">BE NOMADS — Liste d'achats</div>
         <div style="font-size:15px;margin-top:3px"><b>${esc(l.nom||'')}</b> · ${achMode==='magasin'?'classée par magasin':'classée par pièce'}</div></div>
         <div style="font-size:11px;color:#777">${new Date().toLocaleDateString('fr-FR')}</div>
       </div>
-      <div style="font-size:12.5px;margin:9px 0 14px;color:#444">${done}/${tot} articles achetés${est?` · budget estimé ${est.toFixed(0)} €`:''}</div>`;
+      <div style="font-size:12.5px;margin:9px 0 4px;color:#444">${pris} validé${pris>1?'s':''} « je le prends »${estVal?` (${estVal.toFixed(0)} €)`:''} · ${done}/${tot} achetés${est?` · budget estimé ${est.toFixed(0)} €`:''}</div>
+      <div style="font-size:10.5px;margin:0 0 14px;color:#888">✔ = je le prends (validé) · ☑ = acheté · 📷 = photo prise en magasin</div>`;
     for(const gp of listeG){
       const its=achItems.filter(i=>cle(i)===gp); if(!its.length)continue;
       hh+=`<div style="font-size:14px;font-weight:800;color:#F23A16;margin:13px 0 5px">${esc(gp)}</div>`;
       for(const it of its){
         const lien=it.lien?(/^https?:\/\//i.test(it.lien)?it.lien.replace(/^https?:\/\/(www\.)?/i,'').split('/')[0]:it.lien):'';
         hh+=`<div style="display:flex;gap:8px;font-size:11.8px;padding:2.5px 0;border-bottom:0.5px solid #eee">
+          <div style="width:15px;color:#2e7d32;font-weight:700">${it.valide?'✔':''}</div>
           <div style="width:14px">${it.achete?'☑':'☐'}</div>
-          <div style="flex:1;${it.achete?'text-decoration:line-through;color:#999':''}">${esc(it.nom)}${achMode==='magasin'?` <span style="color:#999;font-size:10px">· ${esc(it.piece)}</span>`:''}${(achMode!=='magasin'&&lien)?` <span style="color:#b8860b;font-size:10px">· ${esc(lien)}</span>`:''}</div>
+          <div style="flex:1;${it.achete?'text-decoration:line-through;color:#999':''}">${esc(it.nom)}${it.photo_url?' 📷':''}${achMode==='magasin'?` <span style="color:#999;font-size:10px">· ${esc(it.piece)}</span>`:''}${(achMode!=='magasin'&&lien)?` <span style="color:#b8860b;font-size:10px">· ${esc(lien)}</span>`:''}</div>
           <div style="width:40px;text-align:center">×${it.qty||1}</div>
           <div style="width:58px;text-align:right">${it.prix!=null?((parseFloat(it.prix)||0)*(it.qty||1)).toFixed(0)+' €':''}</div>
         </div>`;
@@ -4543,12 +4600,12 @@ async function achPdf(){
   }catch(e){toast('⚠️ Erreur PDF : '+(e.message||e));console.error(e);}
 }
 function achProgress(){
-  const tot=achItems.length, done=achItems.filter(i=>i.achete).length;
+  const tot=achItems.length, done=achItems.filter(i=>i.achete).length, pris=achItems.filter(i=>i.valide).length;
   const dep=achItems.filter(i=>i.achete&&i.prix).reduce((s,i)=>s+(parseFloat(i.prix)||0)*(i.qty||1),0);
   const est=achItems.filter(i=>i.prix).reduce((s,i)=>s+(parseFloat(i.prix)||0)*(i.qty||1),0);
   const w=document.getElementById('ach-progress'); if(!w)return;
   w.style.display=tot?'block':'none';
-  document.getElementById('ach-prog-txt').textContent=`${done} / ${tot} articles achetés`;
+  document.getElementById('ach-prog-txt').textContent=`${pris} validé${pris>1?'s':''} · ${done} / ${tot} achetés`;
   document.getElementById('ach-prog-tot').textContent=est?`Dépensé : ${dep.toFixed(0)} € · Budget estimé : ${est.toFixed(0)} €`:'';
   document.getElementById('ach-prog-bar').style.width=(tot?Math.round(done/tot*100):0)+'%';
 }
@@ -4585,7 +4642,7 @@ function achRender(){
     const its=achItems.filter(i=>cleDe(i)===gp); if(!its.length)continue;
     const done=its.filter(i=>i.achete).length;
     h+=`<div style="background:var(--card);border:1px solid var(--border-gold);border-radius:14px;margin-bottom:12px;overflow:hidden">
-      <div style="padding:11px 14px;font-weight:700;color:var(--gold2);display:flex;justify-content:space-between;align-items:center"><span>${esc(gp)}</span><span style="font-size:12px;opacity:.75">${(()=>{const st=its.filter(i=>i.prix).reduce((s,i)=>s+(parseFloat(i.prix)||0)*(i.qty||1),0);return (st?st.toFixed(0)+' € · ':'')+done+'/'+its.length;})()}</span></div>`;
+      <div style="padding:11px 14px;font-weight:700;color:var(--gold2);display:flex;justify-content:space-between;align-items:center"><span>${esc(gp)}</span><span style="font-size:12px;opacity:.75">${(()=>{const st=its.filter(i=>i.prix).reduce((s,i)=>s+(parseFloat(i.prix)||0)*(i.qty||1),0);const pr=its.filter(i=>i.valide).length;return (st?st.toFixed(0)+' € · ':'')+(pr?`<span style="color:#8fbf7f">${pr} ✔</span> · `:'')+done+'/'+its.length;})()}</span></div>`;
     for(const it of its){
       const lienHtml = (achMode!=='magasin'&&it.lien)
         ? (/^https?:\/\//i.test(it.lien)
@@ -4593,10 +4650,13 @@ function achRender(){
             : `<span style="font-size:11.5px;color:#c9a45c">📍 ${esc(it.lien)}</span>`)
         : (achMode==='magasin'&&it.lien&&/^https?:\/\//i.test(it.lien)?`<a href="${esc(it.lien)}" target="_blank" rel="noopener" style="font-size:11.5px;color:#c9a45c;text-decoration:none">🔗 ouvrir la page produit</a>`:'');
       const pieceTag = achMode==='magasin'?`<span style="font-size:11px;opacity:.6"> · ${esc(it.piece)}</span>`:'';
-      h+=`<div style="padding:8px 14px;border-top:1px solid rgba(255,255,255,.05);${it.achete?'opacity:.45':''}">
+      h+=`<div style="padding:8px 14px;border-top:1px solid rgba(255,255,255,.05);${it.achete?'opacity:.45':''}${(!it.achete&&it.valide)?'border-left:3px solid #7fb069;background:rgba(127,176,105,.05)':''}">
         <div style="display:flex;align-items:center;gap:9px">
-        <input type="checkbox" ${it.achete?'checked':''} onchange="achToggle('${it.id}',this.checked)" style="width:19px;height:19px;accent-color:#c9a45c;flex:none">
+        <input type="checkbox" ${it.valide?'checked':''} onchange="achToggleV('${it.id}',this.checked)" title="Je le prends (validé)" style="width:19px;height:19px;accent-color:#7fb069;flex:none">
+        <input type="checkbox" ${it.achete?'checked':''} onchange="achToggle('${it.id}',this.checked)" title="Acheté" style="width:19px;height:19px;accent-color:#c9a45c;flex:none">
+        ${it.photo_url?`<img src="${esc(it.photo_url)}" onclick="achPhotoView('${it.id}')" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:8px;flex:none;cursor:pointer;border:1px solid var(--border-gold)">`:''}
         <div style="flex:1;min-width:0" id="ach-nom-${it.id}"><span onclick="achEditNom('${it.id}')" style="cursor:pointer;${it.achete?'text-decoration:line-through':''}">${esc(it.nom)}</span>${pieceTag}${it.note?`<span style="font-size:11px;opacity:.6"> · ${esc(it.note)}</span>`:''}${lienHtml?`<div>${lienHtml}</div>`:''}</div>
+        <button onclick="achPhotoBtn('${it.id}')" title="Photo du produit (vu en magasin)" style="background:none;border:0;cursor:pointer;font-size:14px;flex:none;opacity:${it.photo_url?1:.45}">📷</button>
         <button onclick="achEditLien('${it.id}')" title="Lien ou magasin" style="background:none;border:0;cursor:pointer;font-size:14px;flex:none;opacity:${it.lien?1:.45}">🔗</button>
         <input type="number" min="1" value="${it.qty||1}" onchange="achField('${it.id}','qty',this.value)" title="Quantité" style="width:52px;padding:5px;border-radius:8px;border:1px solid var(--border-gold);background:transparent;color:var(--gold3);text-align:center;flex:none">
         <input value="${it.prix!=null?it.prix:''}" onchange="achField('${it.id}','prix',this.value)" placeholder="€" title="Prix unitaire" style="width:62px;padding:5px;border-radius:8px;border:1px solid var(--border-gold);background:transparent;color:var(--gold3);text-align:center;flex:none">
@@ -4623,9 +4683,12 @@ function achRender(){
   }
   const totEst=achItems.filter(i=>i.prix).reduce((s,i)=>s+(parseFloat(i.prix)||0)*(i.qty||1),0);
   const totDep=achItems.filter(i=>i.achete&&i.prix).reduce((s,i)=>s+(parseFloat(i.prix)||0)*(i.qty||1),0);
+  const totVal=achItems.filter(i=>i.valide&&i.prix).reduce((s,i)=>s+(parseFloat(i.prix)||0)*(i.qty||1),0);
+  const nbVal=achItems.filter(i=>i.valide).length;
   const sansPrix=achItems.filter(i=>i.prix==null).length;
   h+=`<div style="background:var(--card);border:1.5px solid var(--gold2);border-radius:14px;padding:14px 16px;margin:4px 0 18px">
     <div style="display:flex;justify-content:space-between;font-size:14px;padding:3px 0"><span>Total estimé</span><b style="color:var(--gold2)">${totEst.toFixed(2).replace('.',',')} €</b></div>
+    <div style="display:flex;justify-content:space-between;font-size:14px;padding:3px 0"><span>Validé « je le prends » (${nbVal})</span><b style="color:#8fbf7f">${totVal.toFixed(2).replace('.',',')} €</b></div>
     <div style="display:flex;justify-content:space-between;font-size:14px;padding:3px 0"><span>Déjà dépensé (coché)</span><b>${totDep.toFixed(2).replace('.',',')} €</b></div>
     <div style="display:flex;justify-content:space-between;font-size:14px;padding:3px 0;border-top:1px solid rgba(255,255,255,.08);margin-top:4px;padding-top:8px"><span>Reste à acheter</span><b style="color:var(--gold2)">${(totEst-totDep).toFixed(2).replace('.',',')} €</b></div>
     ${sansPrix?`<div style="font-size:11px;opacity:.55;margin-top:6px">${sansPrix} article(s) sans prix — non comptés dans le total</div>`:''}
