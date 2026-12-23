@@ -33,6 +33,7 @@
 <link rel="icon" type="image/png" sizes="512x512" href="https://iduognfftslrcresthuu.supabase.co/storage/v1/object/public/livret-images/brand/icon-512.png">
 <link rel="icon" type="image/png" sizes="192x192" href="https://iduognfftslrcresthuu.supabase.co/storage/v1/object/public/livret-images/brand/icon-192.png">
 <link rel="icon" type="image/png" sizes="32x32" href="https://iduognfftslrcresthuu.supabase.co/storage/v1/object/public/livret-images/brand/favicon-32.png">
+<link rel="manifest" href="/manifest.json">
 <link rel="preconnect" href="https://iduognfftslrcresthuu.supabase.co" crossorigin>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="dns-prefetch" href="https://cdnjs.cloudflare.com">
@@ -869,6 +870,7 @@ body{top:0!important}
     </div>
     <div class="adm-nav-right">
       <span class="adm-nav-user" id="dash-date"></span>
+      <button class="adm-logout" id="push-bell" onclick="enablePush()" title="Activer les notifications sur cet appareil">🔕</button>
       <button class="adm-logout" onclick="refreshApp()" title="Actualiser">🔄</button>
       <button class="adm-add" data-su-only onclick="openEditor(null)">+ Nouveau livret</button>
     </div>
@@ -1908,13 +1910,80 @@ const cs=()=>localStorage.removeItem('lv');
 const hd=()=>({'Content-Type':'application/json','apikey':KEY,'Authorization':`Bearer ${cu?.access_token||KEY}`});
 const hdf=()=>({'apikey':KEY,'Authorization':`Bearer ${cu?.access_token||KEY}`});
 // Auto-refresh du JWT Supabase toutes les 45 min (avant expiration 1h)
-async function refreshSbToken(){
-  if(!cu||!cu.refresh_token)return false;
+// Garde-fou : un seul refresh à la fois (sinon deux refresh simultanés avec le même
+// refresh_token font révoquer la session par Supabase → c'était la cause des déconnexions).
+let _refreshing=null,_refreshDead=false;
+function refreshSbToken(){
+  if(!cu||!cu.refresh_token)return Promise.resolve(false);
+  if(_refreshing)return _refreshing;
+  _refreshing=(async()=>{
+    try{
+      const r=await axios.post(`${AUTH}/token?grant_type=refresh_token`,{refresh_token:cu.refresh_token},{headers:{'Content-Type':'application/json','apikey':KEY}});
+      if(r.data&&r.data.access_token){cu=r.data;ss(r.data);_refreshDead=false;return true;}
+    }catch(e){
+      // 4xx = refresh_token réellement invalide ; sinon (pas de réseau) on garde la session
+      if(e&&e.response&&e.response.status>=400&&e.response.status<500)_refreshDead=true;
+    }
+    return false;
+  })().finally(()=>{_refreshing=null;});
+  return _refreshing;
+}
+// Filet de sécurité : toute requête qui tombe sur « jeton expiré » (401) est rejouée
+// une fois après un refresh silencieux, au lieu d'afficher une erreur / déconnecter.
+// (axios est chargé en defer → on attend DOMContentLoaded pour brancher l'intercepteur)
+window.addEventListener('DOMContentLoaded',()=>{
+if(window.axios)axios.interceptors.response.use(null,async err=>{
+  const cfg=err&&err.config,st=err&&err.response&&err.response.status;
+  const u=cfg?String(cfg.url||''):'';
+  if(cfg&&st===401&&cu&&cu.refresh_token&&!cfg._retry401&&u.indexOf(SB)===0&&u.indexOf('/auth/v1/')===-1){
+    cfg._retry401=true;
+    if(await refreshSbToken()){
+      if(cfg.headers)cfg.headers.Authorization=`Bearer ${cu.access_token}`;
+      return axios(cfg);
+    }
+  }
+  return Promise.reject(err);
+});
+});
+
+/* ===== Notifications push (iPhone/Android) =====
+   Prévient à chaque nouvelle demande voyageur et chaque commande payée.
+   iPhone : nécessite l'app ajoutée à l'écran d'accueil (iOS 16.4+). */
+const VAPID_PUB='BLDX7PSS9-8YTUBGKPMWDh4jdGKh7A_YYApP_7zwB04XXiyszD2PJhXdjsMbixn514RcKjEc6_Lcnh5EUgEWbhc';
+function b64uToU8(s){const p='='.repeat((4-s.length%4)%4);const b=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(b,c=>c.charCodeAt(0));}
+async function pushState(){
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))return 'unsupported';
   try{
-    const r=await axios.post(`${AUTH}/token?grant_type=refresh_token`,{refresh_token:cu.refresh_token},{headers:{'Content-Type':'application/json','apikey':KEY}});
-    if(r.data&&r.data.access_token){cu=r.data;ss(r.data);return true;}
-  }catch(e){/* refresh_token invalide → laisser Supabase déconnecter à la prochaine action */}
-  return false;
+    const reg=await navigator.serviceWorker.getRegistration('/');
+    if(!reg)return 'off';
+    const s=await reg.pushManager.getSubscription();
+    return s?'on':'off';
+  }catch(e){return 'off';}
+}
+async function updatePushBell(){
+  const b=document.getElementById('push-bell');if(!b)return;
+  const st=await pushState();
+  b.textContent=st==='on'?'🔔':'🔕';
+  b.title=st==='on'?'Notifications activées sur cet appareil':'Activer les notifications sur cet appareil';
+}
+async function enablePush(){
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window)){
+    toast("Sur iPhone : ajoute d'abord l'app à l'écran d'accueil (Partager → Sur l'écran d'accueil), ouvre-la depuis l'icône, puis réessaie ici.");
+    return;
+  }
+  try{
+    const reg=await navigator.serviceWorker.register('/sw.js');
+    const perm=await Notification.requestPermission();
+    if(perm!=='granted'){toast('Notifications refusées. Autorise-les dans Réglages → Notifications → Be Nomads, puis réessaie.');return;}
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64uToU8(VAPID_PUB)});
+    const j=sub.toJSON();
+    await axios.post(`${API}/push_subscriptions?on_conflict=endpoint`,
+      {endpoint:j.endpoint,p256dh:j.keys.p256dh,auth:j.keys.auth,label:(navigator.userAgent||'').slice(0,120),user_email:(cu&&cu.user&&cu.user.email)||null},
+      {headers:Object.assign(hd(),{'Prefer':'resolution=merge-duplicates'})});
+    toast('🔔 Notifications activées : tu seras prévenu à chaque commande ou demande.');
+  }catch(e){toast('Activation impossible : '+((e&&e.message)||'erreur'));}
+  updatePushBell();
 }
 // Timer d'auto-refresh (démarré au chargement si session active)
 let _refreshTimer=null;
@@ -1951,7 +2020,21 @@ window.addEventListener('DOMContentLoaded',()=>{
   // Nouveau routage court : /<slug> (sans /livret/). On exclut les paths techniques.
   if(p&&p!=='/'&&p!=='/index.html'&&!p.startsWith('/_')&&!p.startsWith('/api')&&!/\.[a-z0-9]+$/i.test(p)){lbs(p.replace(/^\//,'').replace(/\/$/,''));return;}
   const sv=ls();
-  if(sv){cu=sv;document.getElementById('admin-email').textContent=sv.user?.email||'';showAdmin();ll();}
+  const go=qp.get('go');
+  if(sv){
+    cu=sv;document.getElementById('admin-email').textContent=sv.user?.email||'';
+    startRefreshTimer();
+    const expMs=(cu.expires_at||0)*1000;
+    const ouvrir=()=>{showAdmin();ll();if(go)setTimeout(()=>{try{boAller(go);}catch(e){}},300);};
+    if(Date.now()>expMs-5*60*1000){
+      // Jeton périmé (app restée fermée) : on le renouvelle AVANT d'ouvrir l'admin,
+      // sinon toutes les requêtes partent avec un jeton mort → « ça bug ».
+      refreshSbToken().then(ok=>{
+        if(ok||!_refreshDead)ouvrir();
+        else{cs();show('login-screen');}
+      });
+    }else{ouvrir();refreshSbToken();}
+  }
   else show('login-screen');
 });
 
@@ -1960,7 +2043,7 @@ async function login(){
   const er=document.getElementById('login-error');er.style.display='none';
   try{
     const r=await axios.post(`${AUTH}/token?grant_type=password`,{email:em,password:pw},{headers:{'Content-Type':'application/json','apikey':KEY}});
-    cu=r.data;ss(r.data);document.getElementById('admin-email').textContent=em;showAdmin();ll();
+    cu=r.data;ss(r.data);document.getElementById('admin-email').textContent=em;startRefreshTimer();showAdmin();ll();
   }catch{er.style.display='flex';}
 }
 /* La création de compte depuis l'écran de connexion a été retirée le 30/09/2026 :
@@ -3989,7 +4072,7 @@ async function openDash(){
   const d=document.getElementById('dash-date');
   if(d)d.textContent=new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
   document.getElementById('dash-contenu').innerHTML='<div class="loading">Chargement…</div>';
-  startRefreshTimer(); refreshBadges();
+  startRefreshTimer(); refreshBadges(); updatePushBell();
   try{
     const auj=new Date().toISOString().slice(0,10);
     const dans7=new Date(Date.now()+7*864e5).toISOString().slice(0,10);
